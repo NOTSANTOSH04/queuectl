@@ -1,0 +1,134 @@
+Metadata-Version: 2.4
+Name: queuectl
+Version: 0.1.0
+Summary: CLI-based background job queue with retries and DLQ
+Author: QueueCTL Applicant
+Requires-Python: >=3.10
+Description-Content-Type: text/markdown
+Requires-Dist: typer==0.12.5
+Requires-Dist: click<8.1,>=8.0
+Provides-Extra: dev
+Requires-Dist: pytest==7.4.3; extra == "dev"
+
+# QueueCTL
+
+QueueCTL is a CLI-first background job queue that fulfils the internship assignment requirements. It ships with a SQLite-backed job store, worker processes with exponential backoff retries, and a dead letter queue for permanent failures. Everything runs from the command line—no additional services required.
+
+## 1. Setup Instructions
+
+```powershell
+# Clone your fork and enter the project folder
+# git clone https://github.com/<you>/queuectl.git
+# cd queuectl
+
+python -m venv .venv
+.\.venv\Scripts\activate
+pip install --upgrade pip
+pip install -r requirements.txt  # installs queuectl in editable mode
+```
+
+The application keeps state under `%USERPROFILE%\.queuectl` by default. To use a custom location (useful for testing) set `QUEUECTL_HOME` before running commands.
+
+```powershell
+$env:QUEUECTL_HOME = "C:\\temp\\queue-state"
+```
+
+### Project Layout
+
+```
+queuectl/
+├── pyproject.toml
+├── requirements.txt
+├── src/
+│   └── queuectl/
+│       ├── cli.py
+│       ├── config_store.py
+│       ├── db.py
+│       ├── executor.py
+│       ├── models.py
+│       ├── paths.py
+│       ├── repository.py
+│       ├── worker.py
+│       └── __main__.py
+└── tests/
+  ├── conftest.py
+  └── test_queuectl.py
+```
+
+## 2. Usage Examples
+
+The CLI is implemented with [Typer](https://typer.tiangolo.com/). Run `python -m queuectl --help` for the command tree. Common flows are shown below.
+
+```powershell
+# Enqueue a job (max_retries defaults to the configured value)
+python -m queuectl enqueue '{"id": "job-1", "command": "echo \"hello\""}'
+
+# Start three workers in the background
+python -m queuectl worker start --count 3
+
+# Inspect queue state
+python -m queuectl status
+python -m queuectl list --state pending
+
+# View or requeue dead letter jobs
+python -m queuectl dlq list
+python -m queuectl dlq retry job-1
+
+# Update configuration
+python -m queuectl config list
+python -m queuectl config set default_max_retries 5
+python -m queuectl config set backoff_base 3
+
+# Request a graceful stop (workers finish current job before exiting)
+python -m queuectl worker stop
+```
+
+> Tip: the CLI writes job data to SQLite (`queuectl.db`). Removing the file wipes the queue; keep a copy for persistence across restarts.
+
+## 3. Architecture Overview
+
+- **Storage** – A single SQLite database manages jobs (`jobs` table), runtime configuration (`config`), and worker heartbeats (`worker_state`). WAL mode plus short transactions keeps concurrent workers safe.
+- **Job lifecycle** – Jobs always use the mandated states:
+  - `pending`: Waiting to be picked up by a worker
+  - `processing`: Currently being executed
+  - `completed`: Successfully executed
+  - `failed`: Failed, but retryable
+  - `dead`: Permanently failed (moved to DLQ)
+- **Worker loop** – Each worker process performs `reserve → execute → acknowledge`. Reservation is guarded by a `BEGIN IMMEDIATE` transaction so two workers cannot grab the same job. Execution uses `subprocess.run` so any shell command is fair game. Failures increase `attempts` and apply exponential backoff (`delay = backoff_base ** attempts`). Once `attempts` exceeds `max_retries`, the job transitions to `dead` and sits in the DLQ until manually retried.
+- **Dead Letter Queue** – DLQ entries stay in the primary table with state `dead`. The `dlq` subcommands either list those jobs or recycle them by resetting their attempts and state.
+- **Configuration** – Runtime settings (default retries, backoff base, poll interval, shutdown flag) live in the `config` table so they survive process restarts. The CLI validates keys before writing.
+- **Worker coordination** – Workers record PID, status, and heartbeat timestamps. `queuectl worker stop` flips the `shutdown_requested` flag; workers poll it once per loop and exit gracefully after finishing their current task. A `--force` flag escalates to `SIGTERM` if anything lingers.
+
+## 4. Assumptions & Trade-offs
+
+- Workers are launched as detached `multiprocessing.Process` instances. They continue running after the CLI command returns, simplifying supervision on both Windows and Unix.
+- Scheduling is intentionally simple: exponential backoff only. Priority queues, delayed `run_at`, and cron-like scheduling are left as optional extensions.
+- Command output is stored in the database for audit/debugging, but large logs could inflate the DB. In a production system you might stream logs elsewhere.
+- The CLI focuses on human readability (plain tables) rather than machine-readable JSON. It is straightforward to add a `--json` flag if required.
+
+## 5. Testing Instructions
+
+Run the automated checks with `pytest` (uses an isolated `QUEUECTL_HOME`).
+
+```powershell
+pytest
+```
+
+The suite covers:
+1. CLI enqueue flow (ensures persisted job data).
+2. Successful job execution path.
+3. Failed job retries cascading into the dead letter queue and manual retry.
+
+## 6. Recording a Demo
+
+Record a short screen capture executing the common flow (enqueue → start workers → observe status → demonstrate DLQ). Upload to your preferred drive and link it in this README under a new **Demo** section before submission.
+
+---
+
+**Next steps / Ideas**
+
+- Add job timeouts and result logging per attempt.
+- Support scheduled jobs with a `run_at` column.
+- Expose metrics over a lightweight web dashboard for monitoring.
+
+Good luck with the assessment, and feel free to adapt the internals if you need bonus features.

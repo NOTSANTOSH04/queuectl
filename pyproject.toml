@@ -1,0 +1,28 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "queuectl"
+version = "0.1.0"
+description = "CLI-based background job queue with retries and DLQ"
+authors = [{ name = "QueueCTL Applicant" }]
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "typer==0.12.5",
+    "click>=8.0,<8.1",
+]
+
+[project.optional-dependencies]
+dev = ["pytest==7.4.3"]
+
+[project.scripts]
+queuectl = "queuectl.cli:app"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+addopts = "-ra"
+pythonpath = ["src"]

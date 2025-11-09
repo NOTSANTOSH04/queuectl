@@ -1,0 +1,15 @@
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+*.db
+.env
+.venv/
+.env.local
+.idea/
+.vscode/
+.pytest_cache/
+reports/
+*.log
+dist/
+build/
